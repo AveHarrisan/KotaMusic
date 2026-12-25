@@ -33,6 +33,8 @@ jobs:
 
     outputs:
       client: ${{ steps.info.outputs.client }}
+      failure_details: ${{ steps.failure-report.outputs.details }}
+      network_failure: ${{ steps.failure-report.outputs.network_failure }}
     steps:
       - uses: actions/checkout@v4
 
@@ -44,12 +46,16 @@ jobs:
       - run: npm ci
 
       - name: Собрать
-        run: node scripts/build.js --platform=linux --keep
+        run: |
+          set -o pipefail
+          node scripts/build.js --platform=linux --keep 2>&1 | tee "$RUNNER_TEMP/kotamusic-build.log"
 
       # Проверки идут по собранному клиенту: они смотрят не «врезка
       # применилась», а что именно получилось в коде.
       - name: Проверки
-        run: npm test
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee -a "$RUNNER_TEMP/kotamusic-build.log"
 
       - id: info
         name: Прочитать версии
@@ -59,11 +65,6 @@ jobs:
 
       # Сверяем версию мода с предыдущим клиентом: при той же версии
       # описываем только обновление Яндекс Музыки, включая notes для клиента.
-      - name: Собрать описание релиза
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/release-description.js
-
       - name: Собрать описание релиза
         env:
           GH_TOKEN: ${{ github.token }}
@@ -176,6 +177,11 @@ jobs:
       # app.asar, — релиз остался с новой версией и без самого мода.
       # Поэтому: сначала мод, отметка о версии последней, и с повторами.
 
+      - name: Подготовить причину сбоя
+        id: failure-report
+        if: failure()
+        run: bash scripts/build-failure-report.sh "$RUNNER_TEMP/kotamusic-build.log"
+
   # Сборка падает, если врезка не нашла своё место в новом коде клиента.
   # Тогда заводим задачу вместо тихого пропуска обновления — и сразу
   # пишем в неё, что именно не легло, чтобы не лазить по логам.
@@ -193,23 +199,13 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FAILURE_DETAILS: ${{ needs.build.outputs.failure_details }}
+          NETWORK_FAILURE: ${{ needs.build.outputs.network_failure }}
         run: |
           title="Автосборка мода не прошла"
           lead="Сборка не удалась. Скорее всего клиент изменился и врезки не легли."
 
-          # ⚠️ gh run view --log-failed пуст, пока прогон не закончился, а
-          # мы внутри него — задачи приходили без причины. Читаем журнал
-          # уже завершённой задачи build.
-          job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" \
-            --jq '.jobs[] | select(.name == "build") | .id')
-          gh api "repos/$REPO/actions/jobs/$job/logs" > build.log 2>/dev/null || true
-
-          # Что упало: версия клиента, не легшие врезки, упавшие проверки.
-          # Строки проверок бывают длиной в весь чанк клиента — режем.
-          reasons=$(sed -E 's/^[0-9TZ:.-]+ //' build.log \
-            | grep -E '^ *(Клиент Яндекс Музыки:|Сборка не удалась:|✗|not ok|The input did not match|Error: )' \
-            | sed -E 's/^ +//; s/\. Input:$//' \
-            | cut -c1-300 | sort -u | head -20 || true)
+          reasons="$FAILURE_DETAILS"
 
           body="Прогон: $RUN"
           if [ -n "$reasons" ]; then
@@ -222,7 +218,7 @@ jobs:
 
           # Сеть — не поломка мода: сборка повторяется каждый час сама.
           # Задачу заводим, только если сеть лежит три прогона подряд.
-          if grep -q 'Сбой сети до раздачи Яндекса' build.log; then
+          if [ "$NETWORK_FAILURE" = true ]; then
             failed=$(gh run list --repo "$REPO" --workflow build-mod.yml --limit 3 \
               --json conclusion,databaseId --jq "[.[] | select(.databaseId != $RUN_ID)
                 | .conclusion] | map(select(. == \"failure\")) | length")

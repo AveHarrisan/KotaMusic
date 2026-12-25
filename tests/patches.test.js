@@ -209,3 +209,17 @@ test('кнопки, которые нажимает мод, в клиенте н
     assert.ok(code.includes(`"${id}"`), `в клиенте больше нет кнопки ${id}`);
   }
 });
+
+test('версия мода в настройках при минификации с символом $', () => {
+  const patch = byId('settings-ui');
+  const branding = { ...ctx().branding, version: '1.2.23' };
+  for (const identifier of ['ordinary', '$', '$v', 'v$']) {
+    const source = `const page=[(0,j.jsxs)("ul",{className:s().list,children:[(0,j.jsx)("li",{className:s().item,children:(0,j.jsx)(C.L,{className:s().link,target:"_blank",href:"https://example.invalid",children:(0,j.jsx)(C.T,{type:"controls",children:"link"})})})]}),(0,j.jsx)(C.T,{className:s().versionText,type:"controls",variant:"div",size:"xs",children:t({id:"desktop.app-version-short"},{version:v})}),(0,j.jsx)(C.Row,{title:t({id:"settings.about-app"}),description:${identifier},onClick:open})];`;
+    const result = patch.apply(source, { branding });
+    assert.ok(result, `не найдена переменная ${identifier}`);
+    assert.ok(result.includes(`description:${identifier}&&${identifier} + " · KotaMusic 1.2.23"`));
+    assert.equal(result.split('KotaMusic 1.2.23').length - 1, 2);
+    assert.doesNotThrow(() => new (require('node:vm').Script)(result));
+    assert.equal(patch.apply(result, { branding }), result);
+  }
+});

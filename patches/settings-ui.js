@@ -122,7 +122,7 @@ module.exports = {
 
     // Версия мода в свёрнутой строке настроек «О приложении».
     const rowLabel = ` + " · ${branding.name} ${branding.version}"`;
-    const rowRe = /(\{id:"settings\.about-app"\}\),description:)(\w+)(,onClick:)/;
+    const rowRe = /(\{id:"settings\.about-app"\}\),description:)([A-Za-z_$][\w$]*)(,onClick:)/;
     if (!rowRe.test(patched)) return null;
     patched = patched.replace(rowRe, (m, a, v, b) => `${a}${v}&&${v}${rowLabel}${b}`);
 
